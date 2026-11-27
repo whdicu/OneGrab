@@ -129,6 +129,9 @@
     <ClCompile Include="src\WindowsOcr.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="src\OSSHandler.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <QtMoc Include="src\OneGrab.h">
@@ -207,6 +210,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <QtMoc Include="src\WindowsOcr.h">
+      <Filter>Header Files</Filter>
+    </QtMoc>
+    <QtMoc Include="src\OSSHandler.h">
       <Filter>Header Files</Filter>
     </QtMoc>
   </ItemGroup>

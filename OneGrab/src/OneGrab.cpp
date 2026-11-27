@@ -18,10 +18,13 @@
 #include "LabelIsland4.h"
 #include "LabelIsland5.h"
 #include "MouseWindow.h"
+#include "OSSHandler.h"
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDebug>
+#include <QDir>
+#include <QDirIterator>
 #include <QEventLoop>
 #include <QFileDialog>
 #include <QJsonArray>
@@ -35,7 +38,11 @@
 #include <QNetworkRequest>
 #include <QPainter>
 #include <QPalette>
+#include <QPointer>
 #include <QProcess>
+#include <QRunnable>
+#include <QThreadPool>
+#include <functional>
 #include "BarcodeDecoder.h"
 #include "QRCodeBar.h"
 #include <QRegularExpression>
@@ -129,9 +136,19 @@ static void bringWindowToFront(QWidget* widget)
 	widget->update();
 }
 
-
 namespace
 {
+	// 把一段操作丢到线程池里执行，避免阻塞 UI 线程
+	class FuncRunnable : public QRunnable
+	{
+	public:
+		explicit FuncRunnable(const std::function<void()>& func) : func_(func) {}
+		void run() override { func_(); }
+
+	private:
+		std::function<void()> func_;
+	};
+
 	inline QString generateImageId()
 	{
 		return QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss");
@@ -277,6 +294,29 @@ namespace
 
 		return image;
 	}
+
+	// 检测一个程序是否正在运行
+	bool isProcessRunning(const QString& processName)
+	{
+		QProcess tasklist;
+		QString command;
+		QStringList args;
+
+#ifdef Q_OS_WIN
+		command = "tasklist";
+		args << "/FI" << QString("IMAGENAME eq %1").arg(processName);
+		tasklist.start(command, args);
+		tasklist.waitForFinished();
+		QString output = tasklist.readAllStandardOutput();
+		return output.contains(processName, Qt::CaseInsensitive);
+#else // Linux / macOS
+		command = "pgrep";
+		args << processName;
+		tasklist.start(command, args);
+		tasklist.waitForFinished();
+		return tasklist.exitCode() == 0;
+#endif
+	}
 }
 
 
@@ -294,7 +334,7 @@ OneGrab::OneGrab(QWidget *parent)
 	setMouseTracking(true);
 	QGraphicsScene* lpScene = new QGraphicsScene;
 	ui.view->setScene(lpScene);
-
+	
 	connect(btnBar_, &BtnBar::sigAskAI, this, [this]()
 	{
 		slotFixed(true);
@@ -409,8 +449,19 @@ OneGrab::OneGrab(QWidget *parent)
 
 	updateHelper_->setInfos(GITEE_NAME, PROJECT_NAME, APP_VERSION_STR);
 	updateHelper_->setSkipPrerelease(false);
-	if (SETTING_HANDLER->getCheckUpdateOnStart())
-		checkUpdate();
+
+	// 更新器检查可能涉及耗时操作，放到后台线程；检查结束后回到主线程再检查主程序更新
+	QPointer<OneGrab> self(this);
+	QThreadPool::globalInstance()->start(new FuncRunnable([self]()
+	{
+		if (self.isNull())
+			return;
+		self->checkNewUpdater();
+
+		if (self.isNull())
+			return;
+		QMetaObject::invokeMethod(self.data(), "slotCheckNewUpdaterFinished", Qt::QueuedConnection);
+	}));
 
 	// 程序启动时清空 temp 文件夹中的所有缓存图片
 	QString tempDir = QCoreApplication::applicationDirPath() + "/temp";
@@ -423,7 +474,6 @@ OneGrab::OneGrab(QWidget *parent)
 			QFile::remove(entry.absoluteFilePath());
 		}
 	}
-
 }
 
 OneGrab::~OneGrab()
@@ -529,6 +579,12 @@ void OneGrab::doGrab()
 	ui.view->setFocus();
 
 	slotRefreshPixelInfo(pixPoint);
+}
+
+void OneGrab::slotCheckNewUpdaterFinished()
+{
+	if (SETTING_HANDLER->getCheckUpdateOnStart())
+		checkUpdate();
 }
 
 void OneGrab::checkUpdate(bool showDialogOnLatest)
@@ -1050,6 +1106,178 @@ void OneGrab::translateByWindowsOcr(const QPixmap& croppedPixmap, const QRect& c
 	});
 
 	ocr->recognize(croppedPixmap);
+}
+
+namespace
+{
+	// 从 exe 文件版本信息中读取 FileVersion，失败返回空字符串
+	QString getExeFileVersion(const QString& exePath)
+	{
+		QString result;
+		DWORD dummy = 0;
+		DWORD size = GetFileVersionInfoSizeW(reinterpret_cast<LPCWSTR>(exePath.utf16()), &dummy);
+		if (size == 0)
+			return result;
+
+		std::vector<BYTE> buffer(size);
+		if (!GetFileVersionInfoW(reinterpret_cast<LPCWSTR>(exePath.utf16()), 0, size, buffer.data()))
+			return result;
+
+		VS_FIXEDFILEINFO* fileInfo = nullptr;
+		UINT len = 0;
+		if (!VerQueryValueW(buffer.data(), L"\\", reinterpret_cast<LPVOID*>(&fileInfo), &len) || fileInfo == nullptr)
+			return result;
+
+		const DWORD ms = fileInfo->dwFileVersionMS;
+		const DWORD ls = fileInfo->dwFileVersionLS;
+		return QString("%1.%2.%3.%4")
+			.arg(HIWORD(ms)).arg(LOWORD(ms))
+			.arg(HIWORD(ls)).arg(LOWORD(ls));
+	}
+
+	// 将版本号字符串 "1.2.3.4" 转为可比较的数值列表
+	QList<int> parseVersionParts(const QString& version)
+	{
+		QList<int> parts;
+		for (const QString& p : version.split('.', QString::SkipEmptyParts))
+		{
+			bool ok = false;
+			int v = p.trimmed().toInt(&ok);
+			parts.append(ok ? v : 0);
+		}
+		return parts;
+	}
+
+	// 比较两个版本号，a > b 返回正数，a == b 返回 0，a < b 返回负数
+	int compareVersion(const QString& a, const QString& b)
+	{
+		const QList<int> pa = parseVersionParts(a);
+		const QList<int> pb = parseVersionParts(b);
+		const int count = qMax(pa.size(), pb.size());
+		for (int i = 0; i < count; ++i)
+		{
+			const int va = i < pa.size() ? pa.at(i) : 0;
+			const int vb = i < pb.size() ? pb.at(i) : 0;
+			if (va != vb)
+				return va - vb;
+		}
+		return 0;
+	}
+}
+
+void OneGrab::checkNewUpdater()
+{
+	// 1. 获取当前软件运行路径下 updater/OneUpdater.exe 的本地版本号
+	const QString updaterExePath = QDir(QCoreApplication::applicationDirPath())
+		.filePath("updater/OneUpdater.exe");
+	const QString localVersion = getExeFileVersion(updaterExePath);
+	if (localVersion.isEmpty())
+	{
+		qWarning() << "[checkNewUpdater] failed to read local OneUpdater.exe version:" << updaterExePath;
+		return;
+	}
+
+	OSSHandler handler("", "");
+	QString versionJsonStr = handler.getFileText("one-grab", "updater/version.json");
+
+	QJsonParseError parseError;
+	QJsonDocument doc = QJsonDocument::fromJson(versionJsonStr.toUtf8(), &parseError);
+	if (parseError.error != QJsonParseError::NoError || !doc.isObject())
+	{
+		qWarning() << "[checkNewUpdater] parse version.json failed:" << parseError.errorString();
+		return;
+	}
+	QJsonObject versionJsonObj = doc.object();
+
+	// 2. 将比本地更新版本的 key 收集起来，并从小到大排序
+	QStringList newerVersions;
+	for (auto it = versionJsonObj.constBegin(); it != versionJsonObj.constEnd(); ++it)
+	{
+		const QString remoteVersion = it.key().trimmed();
+		if (compareVersion(remoteVersion, localVersion) > 0)
+			newerVersions.append(remoteVersion);
+	}
+	std::sort(newerVersions.begin(), newerVersions.end(),
+		[](const QString& a, const QString& b) { return compareVersion(a, b) < 0; });
+
+	qDebug() << "[checkNewUpdater] local version:" << localVersion
+		<< "newer versions:" << newerVersions;
+
+	if (newerVersions.isEmpty())
+		return;
+
+	// 开始更新更新器
+	
+	// 把运行目录里的基础文件补到 updater 目录：updater 里缺什么就复制什么
+	const QStringList BASE_FILE = { "iconengines/", "imageformats/", "platforms/", "translations/"
+		, "Qt5Core.dll", "Qt5Gui.dll", "Qt5Network.dll", "Qt5Svg.dll", "Qt5Widgets.dll", "quazip.dll" };
+	const QString appDir = QCoreApplication::applicationDirPath();
+	const QString updaterDir = appDir + "/updater";
+	for (const QString& baseFile : BASE_FILE)
+	{
+		// 以 / 结尾的是文件夹，需要检查文件夹里的所有文件
+		if (baseFile.endsWith('/'))
+		{
+			const QDir srcDir(appDir + "/" + baseFile);
+			if (!srcDir.exists())
+			{
+				qWarning() << __FUNCTION__ << "dir not found:" << srcDir.absolutePath();
+				continue;
+			}
+
+			QDirIterator it(srcDir.absolutePath(), QDir::Files, QDirIterator::Subdirectories);
+			while (it.hasNext())
+			{
+				const QString srcPath = it.next();
+				const QString dstPath = updaterDir + "/" + baseFile + srcDir.relativeFilePath(srcPath);
+				if (QFile::exists(dstPath))
+					continue;
+
+				QDir().mkpath(QFileInfo(dstPath).absolutePath());
+				if (QFile::copy(srcPath, dstPath))
+					qDebug() << __FUNCTION__ << "copied:" << dstPath;
+				else
+					qWarning() << __FUNCTION__ << "copy failed:" << srcPath;
+			}
+			continue;
+		}
+
+		// 单个文件
+		const QString dstPath = updaterDir + "/" + baseFile;
+		if (QFile::exists(dstPath))
+			continue;
+
+		const QString srcPath = appDir + "/" + baseFile;
+		if (!QFile::exists(srcPath))
+		{
+			qWarning() << __FUNCTION__ << "file not found:" << srcPath;
+			continue;
+		}
+
+		QDir().mkpath(updaterDir);
+		if (QFile::copy(srcPath, dstPath))
+			qDebug() << __FUNCTION__ << "copied:" << dstPath;
+		else
+			qWarning() << __FUNCTION__ << "copy failed:" << srcPath;
+	}
+
+	// 获取相差的几个版本的最新文件和sha256
+	DMap<QString, QString> mapFileKeySha256;  // 文件OSS地址完整和sha256
+	for (const QString& versionStr : newerVersions)
+	{
+		QJsonObject oneVersionObj = versionJsonObj.value(versionStr).toObject();
+		QString path = oneVersionObj.value("path").toString();
+		QJsonObject sha256Obj = oneVersionObj.value("sha256").toObject();
+		for (auto it = sha256Obj.constBegin(); it != sha256Obj.constEnd(); ++it)
+		{
+			mapFileKeySha256.insert(path + it.key(), it->toString());
+		}
+	}
+
+	// 结束更新器进程
+	//isProcessRunning("OneUpdater.exe");
+
+	//for ()
 }
 
 void OneGrab::slotFixed(bool showAI)

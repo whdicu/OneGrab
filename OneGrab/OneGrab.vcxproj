@@ -35,6 +35,7 @@
     <ClCompile Include="src\MouseWindow.cpp" />
     <ClCompile Include="src\OneGrab.cpp" />
     <ClCompile Include="src\BarcodeDecoder.cpp" />
+    <ClCompile Include="src\OSSHandler.cpp" />
     <ClCompile Include="src\QRCodeBar.cpp" />
     <ClCompile Include="src\SettingDialog.cpp" />
     <ClCompile Include="src\SettingHandler.cpp" />
@@ -94,6 +95,7 @@
     <QtMoc Include="src\TalkMsgRight.h" />
     <QtMoc Include="src\TalkMsgBase.h" />
     <QtMoc Include="src\QRCodeBar.h" />
+    <QtMoc Include="src\OSSHandler.h" />
     <ClInclude Include="src\version.h" />
     <ClInclude Include="src\WinHandler.h" />
     <ClInclude Include="src\WindowsGlassEffect.h" />
@@ -150,14 +152,14 @@
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <ClCompile>
-      <AdditionalIncludeDirectories>..\..\OneDer\src;..\..\OneDer\src\HDQt\include;.\;.\src;..\OpenCV\include;..\ZXing\include\ZXing;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>..\..\OneDer\src;..\..\OneDer\src\HDQt\include;.\;.\src;..\OpenCV\include;..\ZXing\include\ZXing;..\alibabacloud\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp17</LanguageStandard>
       <PreprocessorDefinitions>ZX_USE_UTF8;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <Link>
       <UACExecutionLevel>AsInvoker</UACExecutionLevel>
-      <AdditionalLibraryDirectories>../../OneDer/bin/HDQt;..\OpenCV\lib;..\ZXing\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>OneDerQt.lib;opencv_world480.lib;ZXing.lib;d3d11.lib;dxgi.lib;d3dcompiler.lib;windowsapp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>../../OneDer/bin/HDQt;..\OpenCV\lib;..\ZXing\lib;..\alibabacloud\bin;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>OneDerQt.lib;opencv_world480.lib;ZXing.lib;d3d11.lib;dxgi.lib;d3dcompiler.lib;windowsapp.lib;alibabacloud-oss-cpp-sdk-v2.lib;libcurl.lib;version.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
@@ -168,7 +170,7 @@
     </ClCompile>
     <Link>
       <AdditionalLibraryDirectories>../../OneDer/bin/HDQt;..\OpenCV\lib;..\ZXing\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>OneDerQt.lib;opencv_world480.lib;ZXing.lib;d3d11.lib;dxgi.lib;d3dcompiler.lib;windowsapp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>OneDerQt.lib;opencv_world480.lib;ZXing.lib;d3d11.lib;dxgi.lib;d3dcompiler.lib;windowsapp.lib;version.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x64'" Label="QtSettings">

@@ -56,6 +56,8 @@ private slots:
 	void slotPosChanged(const QPoint& pos);
 	void slotNewVersionAvailable(const QString& version, const QString& url
 		, const QString& notes, const QString& download);
+	// 后台线程检查更新器结束后回到主线程执行，之后再检查主程序更新
+	void slotCheckNewUpdaterFinished();
 
 private:
 	// 获取所有显示器组成的一张图片
@@ -87,6 +89,9 @@ private:
 	// 翻译：AIOCR 开关决定直接把图片发模型，还是先本地 OCR 再让模型翻译
 	void translateByAI(const QPixmap& croppedPixmap, const QRect& croppedRect);
 	void translateByWindowsOcr(const QPixmap& croppedPixmap, const QRect& croppedRect);
+
+	// 检查更新器是否有新版本，有就下载更新
+	void checkNewUpdater();
 
 	void resizeEvent(QResizeEvent* event) override;
 	//void mousePressEvent(QMouseEvent* event) override;

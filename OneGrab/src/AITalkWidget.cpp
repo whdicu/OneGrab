@@ -93,7 +93,7 @@ AITalkWidget::AITalkWidget(LabelIsland* island, QWidget *parent)
 
 	connect(island, &LabelIsland::sigHide, this, &QWidget::hide);
 	//connect(island, &LabelIsland::sigShow, this, &QWidget::show);
-	connect(island, &LabelIsland::sigNeedShowAITalk, this, &QWidget::show);
+	connect(island, &LabelIsland::sigNeedShowAITalk, this, &AITalkWidget::show);
 
 	connect(SettingDialog::getInstance(), &SettingDialog::sigRefreshAIApiKey, this, [this](const QString& apiKey)
 	{
@@ -150,6 +150,13 @@ AITalkWidget::AITalkWidget(LabelIsland* island, QWidget *parent)
 
 AITalkWidget::~AITalkWidget()
 {
+}
+
+void AITalkWidget::show()
+{
+	QWidget::show();
+	activateWindow();
+	ui.edit_send->setFocus();
 }
 
 void AITalkWidget::paintEvent(QPaintEvent* event)

@@ -1,7 +1,9 @@
 ﻿#pragma once
+#include <QColor>
 #include <QLabel>
 
 class QPropertyAnimation;
+class QVariantAnimation;
 class DMenu;
 
 class LabelIsland1 : public QLabel
@@ -29,15 +31,22 @@ private:
 	void mousePressEvent(QMouseEvent* event) override;
 	void mouseMoveEvent(QMouseEvent* event) override;
 	void mouseReleaseEvent(QMouseEvent* event) override;
+	void paintEvent(QPaintEvent* event) override;
 
 	void slotBtnClicked(const QString& text);
 	void scale(bool bigger, const QPoint& mouseGlobalPos = QPoint(-1, -1));
+	void rotate();
 
 	QPoint pressedPoint_;
 	int sizeIndex_;
 	QRect originRect_;
 	QPoint pointToOrigin_;
 	QPropertyAnimation* animation_;
+	QVariantAnimation* rotateAnimation_;
+	QPixmap rotateSrcPixmap_;
+	QPoint rotateCenter_;
+	double rotateAngle_;
+	QColor mainColor_;
 	QLabel* sizeLabel_;
 	DMenu* menu_;
 };

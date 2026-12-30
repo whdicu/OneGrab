@@ -11,30 +11,36 @@
 #include <QLabel>
 #include <QMouseEvent>
 #include <QMoveEvent>
+#include <QPainter>
 #include <QPropertyAnimation>
 #include <QResizeEvent>
 #include <QScreen>
+#include <QTransform>
+#include <QVariantAnimation>
 #include <QVBoxLayout>
 #include "SettingHandler.h"
 
 
 const static int SCALE_ANIMATION_TIME = 150;
+const static int ROTATE_ANIMATION_TIME = 250;
 const static int BORDER_SIZE = 2;
 const static int ORIGIN_SIZE_INDEX = 8;
 const static int BORDER_MIN_PIXEL = 10;  // 边缘至少显示10像素
 const static QVector<int> SIZE_V =
 //{10, 15, 22, 33, 51, 76, 114, 171, 256, 384, 577, 865/*, 1297, 1946, 2919, 4379*/};
 {10, 13, 17, 22, 29, 37, 48, 63, 82, 106, 138, 179, 232, 303, 394, 512, 665};
-const static DStringList MENU_TEXT = { "存下来", "问AI", "复制", "变大", "变小", "返回", "关掉" };
+const static DStringList MENU_TEXT = { "存下来", "问AI", "复制", "旋转", "变大", "变小", "返回", "关掉" };
 
 LabelIsland1::LabelIsland1(const QPixmap& pixmap, const QPoint& pos, QWidget* parent /*= nullptr*/)
 	: QLabel(parent)
 	, sizeIndex_(ORIGIN_SIZE_INDEX)
 	, pointToOrigin_(0, 0)
+	, rotateAngle_(0.0)
 	, sizeLabel_(new QLabel("100%"))
 	, menu_(new DMenu(MENU_TEXT, this))
 {
 	setWindowFlags(Qt::FramelessWindowHint | Qt::Tool | Qt::WindowStaysOnTopHint);
+	setAttribute(Qt::WA_TranslucentBackground);
 	originRect_.moveTo(pos - QPoint(BORDER_SIZE, BORDER_SIZE));
 	originRect_.setSize(pixmap.size() + QSize(BORDER_SIZE, BORDER_SIZE) * 2);
 	setScaledContents(true);
@@ -48,6 +54,36 @@ LabelIsland1::LabelIsland1(const QPixmap& pixmap, const QPoint& pos, QWidget* pa
 	//{
 	//	update();
 	//});
+
+	rotateAnimation_ = new QVariantAnimation(this);
+	rotateAnimation_->setDuration(ROTATE_ANIMATION_TIME);
+	rotateAnimation_->setEasingCurve(QEasingCurve::OutCubic);
+	connect(rotateAnimation_, &QVariantAnimation::valueChanged, this, [this](const QVariant& value)
+	{
+		rotateAngle_ = value.toDouble();
+
+		double scale = SIZE_V.at(sizeIndex_) / (double)SIZE_V.at(ORIGIN_SIZE_INDEX);
+		QSize baseSize = (rotateSrcPixmap_.size() + QSize(BORDER_SIZE, BORDER_SIZE) * 2) * scale;
+		QSize showSize = QTransform().rotate(rotateAngle_).mapRect(QRectF(QPointF(), baseSize)).toRect().size();
+
+		setGeometry(QRect(rotateCenter_ - QPoint(showSize.width() / 2, showSize.height() / 2), showSize));
+		update();
+	});
+	connect(rotateAnimation_, &QVariantAnimation::finished, this, [this]()
+	{
+		// settle at exactly 90 degrees, then refresh origin size for scaling
+		rotateAngle_ = 0.0;
+		setPixmap(rotateSrcPixmap_.transformed(QTransform().rotate(90)));
+
+		originRect_.setSize(originRect_.size().transposed());
+
+		double scale = SIZE_V.at(sizeIndex_) / (double)SIZE_V.at(ORIGIN_SIZE_INDEX);
+		QSize showSize = originRect_.size() * scale;
+		setGeometry(QRect(rotateCenter_ - QPoint(showSize.width() / 2, showSize.height() / 2), showSize));
+
+		pointToOrigin_ = geometry().topLeft() - originRect_.topLeft();
+		update();
+	});
 
 	sizeLabel_->setWindowFlags(Qt::FramelessWindowHint | Qt::Tool | Qt::WindowStaysOnTopHint);
 	sizeLabel_->resize(80, 36);
@@ -72,10 +108,59 @@ LabelIsland1::~LabelIsland1()
 
 void LabelIsland1::onRefreshSetting()
 {
-	QColor mainColor = SETTING_HANDLER->getMainColor();
-	setStyleSheet(QString("QLabel { border: %1px solid %2; }")
-		.arg(BORDER_SIZE).arg(mainColor.name().toUpper()));
-	menu_->setBgColor(mainColor);
+	mainColor_ = SETTING_HANDLER->getMainColor();
+	menu_->setBgColor(mainColor_);
+	update();
+}
+
+void LabelIsland1::paintEvent(QPaintEvent* event)
+{
+	QPainter painter(this);
+	painter.setRenderHint(QPainter::Antialiasing, true);
+	painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+
+	QPixmap srcPixmap;
+	bool rotating = rotateAnimation_ != nullptr && rotateAnimation_->state() == QAbstractAnimation::Running;
+	if (rotating)
+	{
+		srcPixmap = rotateSrcPixmap_;
+	}
+	else
+	{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+		srcPixmap = pixmap();
+#else
+		srcPixmap = (nullptr != pixmap()) ? *pixmap() : QPixmap();
+#endif
+	}
+	if (srcPixmap.isNull())
+		return;
+
+	QSize baseSize;
+	qreal border = BORDER_SIZE;
+	if (rotating)
+	{
+		double scale = SIZE_V.at(sizeIndex_) / (double)SIZE_V.at(ORIGIN_SIZE_INDEX);
+		baseSize = (srcPixmap.size() + QSize(BORDER_SIZE, BORDER_SIZE) * 2) * scale;
+		border = BORDER_SIZE * scale;
+	}
+	else
+	{
+		// 缩放动画期间窗口尺寸是渐变的，内容必须跟随当前窗口大小，否则会瞬间跳到目标比例
+		baseSize = size();
+		if (originRect_.width() > 0)
+			border = BORDER_SIZE * (qreal)width() / originRect_.width();
+	}
+
+	// 以窗口中心为轴旋转，边框和图片一起转
+	painter.translate(width() / 2.0, height() / 2.0);
+	painter.rotate(rotateAngle_);
+
+	QRectF outerRect(-baseSize.width() / 2.0, -baseSize.height() / 2.0, baseSize.width(), baseSize.height());
+	painter.fillRect(outerRect, mainColor_);
+
+	QRectF imageRect = outerRect.adjusted(border, border, -border, -border);
+	painter.drawPixmap(imageRect, srcPixmap, QRectF(srcPixmap.rect()));
 }
 
 void LabelIsland1::show()
@@ -191,7 +276,7 @@ void LabelIsland1::mouseReleaseEvent(QMouseEvent* event)
 
 void LabelIsland1::slotBtnClicked(const QString& text)
 {
-	// "存下来", "问AI", "复制", "变大", "变小", "返回", "关掉"
+	// "存下来", "问AI", "复制", "旋转", "变大", "变小", "返回", "关掉"
 	DSizeType i = MENU_TEXT.indexOf(HDQt::QString2DString(text));
 	switch (i)
 	{
@@ -233,11 +318,14 @@ void LabelIsland1::slotBtnClicked(const QString& text)
 #endif
 		break;
 	case 3:
+		rotate();
+		break;
+	case 4:
 		sizeLabel_->move(pos() + QPoint((width() - sizeLabel_->width()) / 2, (height() - sizeLabel_->height()) / 2));
 		sizeLabel_->show();
 		scale(true);
 		break;
-	case 4:
+	case 5:
 		sizeLabel_->move(pos() + QPoint((width() - sizeLabel_->width()) / 2, (height() - sizeLabel_->height()) / 2));
 		sizeLabel_->show();
 		scale(false);
@@ -247,7 +335,7 @@ void LabelIsland1::slotBtnClicked(const QString& text)
 		sizeLabel_->hide();
 		emit sigHide();
 		break;
-	case 5:
+	case 7:
 	default:
 		break;
 	}
@@ -301,4 +389,25 @@ void LabelIsland1::scale(bool bigger, const QPoint& mouseGlobalPos /*= QPoint(-1
 	animation_->setStartValue(geometry());
 	animation_->setEndValue(QRect(originRect_.topLeft() + pointToOrigin_, newSize));
 	animation_->start();
+}
+
+void LabelIsland1::rotate()
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+	QPixmap srcPixmap = pixmap();
+#else
+	QPixmap srcPixmap = *pixmap();
+#endif
+	if (srcPixmap.isNull())
+		return;
+
+	animation_->stop();
+	rotateAnimation_->stop();
+
+	rotateSrcPixmap_ = srcPixmap;
+	rotateCenter_ = geometry().center();
+
+	rotateAnimation_->setStartValue(0.0);
+	rotateAnimation_->setEndValue(90.0);
+	rotateAnimation_->start();
 }

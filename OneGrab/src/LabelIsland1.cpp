@@ -31,6 +31,12 @@ const static QVector<int> SIZE_V =
 {10, 13, 17, 22, 29, 37, 48, 63, 82, 106, 138, 179, 232, 303, 394, 512, 665};
 const static DStringList MENU_TEXT = { "存下来", "问AI", "复制", "旋转", "变大", "变小", "返回", "关掉" };
 
+// 窗口尺寸 = 内容尺寸 * 缩放 + 固定边框（边框始终 2 像素，不随缩放变化）
+inline QSize scaledSizeWithBorder(const QSize& contentSize, double scale)
+{
+	return (contentSize * scale) + QSize(BORDER_SIZE, BORDER_SIZE) * 2;
+}
+
 LabelIsland1::LabelIsland1(const QPixmap& pixmap, const QPoint& pos, QWidget* parent /*= nullptr*/)
 	: QLabel(parent)
 	, sizeIndex_(ORIGIN_SIZE_INDEX)
@@ -63,7 +69,7 @@ LabelIsland1::LabelIsland1(const QPixmap& pixmap, const QPoint& pos, QWidget* pa
 		rotateAngle_ = value.toDouble();
 
 		double scale = SIZE_V.at(sizeIndex_) / (double)SIZE_V.at(ORIGIN_SIZE_INDEX);
-		QSize baseSize = (rotateSrcPixmap_.size() + QSize(BORDER_SIZE, BORDER_SIZE) * 2) * scale;
+		QSize baseSize = scaledSizeWithBorder(rotateSrcPixmap_.size(), scale);
 		QSize showSize = QTransform().rotate(rotateAngle_).mapRect(QRectF(QPointF(), baseSize)).toRect().size();
 
 		setGeometry(QRect(rotateCenter_ - QPoint(showSize.width() / 2, showSize.height() / 2), showSize));
@@ -78,7 +84,7 @@ LabelIsland1::LabelIsland1(const QPixmap& pixmap, const QPoint& pos, QWidget* pa
 		originRect_.setSize(originRect_.size().transposed());
 
 		double scale = SIZE_V.at(sizeIndex_) / (double)SIZE_V.at(ORIGIN_SIZE_INDEX);
-		QSize showSize = originRect_.size() * scale;
+		QSize showSize = scaledSizeWithBorder(originRect_.size() - QSize(BORDER_SIZE, BORDER_SIZE) * 2, scale);
 		setGeometry(QRect(rotateCenter_ - QPoint(showSize.width() / 2, showSize.height() / 2), showSize));
 
 		pointToOrigin_ = geometry().topLeft() - originRect_.topLeft();
@@ -137,19 +143,15 @@ void LabelIsland1::paintEvent(QPaintEvent* event)
 		return;
 
 	QSize baseSize;
-	qreal border = BORDER_SIZE;
 	if (rotating)
 	{
 		double scale = SIZE_V.at(sizeIndex_) / (double)SIZE_V.at(ORIGIN_SIZE_INDEX);
-		baseSize = (srcPixmap.size() + QSize(BORDER_SIZE, BORDER_SIZE) * 2) * scale;
-		border = BORDER_SIZE * scale;
+		baseSize = scaledSizeWithBorder(srcPixmap.size(), scale);
 	}
 	else
 	{
 		// 缩放动画期间窗口尺寸是渐变的，内容必须跟随当前窗口大小，否则会瞬间跳到目标比例
 		baseSize = size();
-		if (originRect_.width() > 0)
-			border = BORDER_SIZE * (qreal)width() / originRect_.width();
 	}
 
 	// 以窗口中心为轴旋转，边框和图片一起转
@@ -159,7 +161,7 @@ void LabelIsland1::paintEvent(QPaintEvent* event)
 	QRectF outerRect(-baseSize.width() / 2.0, -baseSize.height() / 2.0, baseSize.width(), baseSize.height());
 	painter.fillRect(outerRect, mainColor_);
 
-	QRectF imageRect = outerRect.adjusted(border, border, -border, -border);
+	QRectF imageRect = outerRect.adjusted(BORDER_SIZE, BORDER_SIZE, -BORDER_SIZE, -BORDER_SIZE);
 	painter.drawPixmap(imageRect, srcPixmap, QRectF(srcPixmap.rect()));
 }
 
@@ -356,7 +358,7 @@ void LabelIsland1::scale(bool bigger, const QPoint& mouseGlobalPos /*= QPoint(-1
 
 	double scale = SIZE_V.at(sizeIndex_) / (double)SIZE_V.at(ORIGIN_SIZE_INDEX);
 	sizeLabel_->setText(QString("%1%").arg((int)(scale * 100)));
-	QSize newSize = originRect_.size() * scale;
+	QSize newSize = scaledSizeWithBorder(originRect_.size() - QSize(BORDER_SIZE, BORDER_SIZE) * 2, scale);
 
 	if (mouseGlobalPos.x() >= 0 && mouseGlobalPos.y() >= 0)
 	{
